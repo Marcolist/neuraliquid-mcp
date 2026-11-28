@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -57,13 +58,34 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
                 await pay.buy_or_resume(http, self.path, resource=pay.SNAPSHOT)
             result = await pay.buy_or_resume(http, self.path, resource=pay.SNAPSHOT)
             self.assertEqual(result["next_tool"], "buy_or_resume_btc_eth_snapshot")
-            for _ in range(2):
-                result = await pay.buy_or_resume(http, self.path, resource=pay.SNAPSHOT)
-                self.assertEqual(result["signals"], [self.row])
-                self.assertNotIn("access_token", result)
+            self.assertEqual((await pay.buy_or_resume(http, self.path, resource=pay.SNAPSHOT))["status"], "pending")
+            with patch("agent_purchase.time.time", return_value=time.time() + 16):
+                for _ in range(2):
+                    result = await pay.buy_or_resume(http, self.path, resource=pay.SNAPSHOT)
+                    self.assertEqual(result["signals"], [self.row])
+                    self.assertNotIn("access_token", result)
             self.assertEqual(len(set(self.authorizations)), 1)
             with self.assertRaises(ValueError):
                 await pay.buy_or_resume(http, self.path)
+
+    async def test_background_recovery_never_submits_an_authorization(self):
+        http = AsyncMock()
+        for existing in (False, True):
+            if existing:
+                pay.save_state(self.path, {"resource": pay.SNAPSHOT, "authorization": "dummy"})
+            result = await pay.buy_or_resume(http, self.path, resource=pay.SNAPSHOT, receipt_only=True)
+            self.assertEqual(result["status"], "no_pending_receipt")
+        http.get.assert_not_awaited()
+
+    async def test_transient_gateway_error_preserves_receipt(self):
+        receipt = {"resource": pay.SNAPSHOT, "token": self.token, "status_path": self.status}
+        pay.save_state(self.path, receipt)
+        http = AsyncMock()
+        http.get.return_value = httpx.Response(503, headers={"Retry-After": "45"}, text="Upstream unavailable")
+        result = await pay.buy_or_resume(http, self.path, resource=pay.SNAPSHOT, receipt_only=True)
+        self.assertEqual((result["http_status"], result["retry_after_seconds"]), (503, 45))
+        self.assertEqual(pay.load_state(self.path, resource=pay.SNAPSHOT), receipt)
+        http.get.assert_awaited_once_with(self.status, headers={"Authorization": "Bearer " + self.token})
 
     async def test_refuse_other_price_with_larger_wallet_budget(self):
         os.environ["NEURALIQUID_MAX_USDC"] = "5"

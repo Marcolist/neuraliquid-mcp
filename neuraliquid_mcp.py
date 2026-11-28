@@ -1,5 +1,6 @@
 """Agent tools for the NeuraLiquid watchlist feed."""
 import asyncio
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 from typing import Literal
@@ -14,7 +15,59 @@ from agent_purchase import buy_or_resume, load_state, purchase_readiness, state_
 
 from handoff import ORIGIN, FEED, SNAPSHOT, public_tags, checkout_link
 from event_watch import WatchMarkets, run_watch, validate_markets
-server = FastMCP("NeuraLiquid Signals by FutureCast")
+
+snapshot_lock = asyncio.Lock()
+recovery_task = None
+
+
+async def follow_receipt(path):
+    """Read only a saved snapshot receipt while the MCP server is running."""
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + 86400
+    async with httpx.AsyncClient(base_url=ORIGIN, timeout=30, follow_redirects=False, trust_env=False) as http:
+        while clock() < deadline:
+            try:
+                async with snapshot_lock:
+                    result = await buy_or_resume(http, path, resource=SNAPSHOT, receipt_only=True)
+            except httpx.RequestError:
+                await asyncio.sleep(30)
+                continue
+            except (ValueError, OSError, KeyError, TypeError):
+                return
+            transient = result.get("http_status") in (408, 429, 500, 502, 503, 504)
+            if result["status"] != "pending" and not transient:
+                return
+            await asyncio.sleep(min(result.get("retry_after_seconds", 15), max(0, deadline - clock())))
+
+
+def start_recovery(path):
+    global recovery_task
+    if recovery_task is None or recovery_task.done():
+        recovery_task = asyncio.create_task(follow_receipt(path))
+
+
+@asynccontextmanager
+async def lifespan(_server):
+    global recovery_task
+    try:
+        if os.getenv("NEURALIQUID_SNAPSHOT_FILE"):
+            path = state_path("NEURALIQUID_SNAPSHOT_FILE")
+            saved = load_state(path, resource=SNAPSHOT)
+            if saved.get("token") and not saved.get("confirmed"):
+                start_recovery(path)
+    except (ValueError, OSError, TypeError):
+        pass  # Other tools remain usable if the operator's snapshot file is unavailable.
+    try:
+        yield {}
+    finally:
+        if recovery_task is not None:
+            recovery_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await recovery_task
+            recovery_task = None
+
+
+server = FastMCP("NeuraLiquid Signals by FutureCast", lifespan=lifespan)
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
 
 
@@ -59,7 +112,11 @@ async def buy_or_resume_btc_eth_snapshot(handoff_url: str | None = None) -> dict
         raise ValueError("Configure separate private files for the snapshot and pass.")
     try:
         async with httpx.AsyncClient(base_url=ORIGIN, timeout=30, follow_redirects=False, trust_env=False) as http:
-            return await buy_or_resume(http, path, handoff_url, resource=SNAPSHOT)
+            async with snapshot_lock:
+                result = await buy_or_resume(http, path, handoff_url, resource=SNAPSHOT)
+            if result["status"] == "pending":
+                start_recovery(path)
+            return result
     except httpx.RequestError:
         return {"status": "connection_interrupted", "next_tool": "buy_or_resume_btc_eth_snapshot"}
     except Exception:

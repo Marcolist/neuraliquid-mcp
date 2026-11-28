@@ -1,9 +1,12 @@
 """One operator-funded purchase per private state file. No wallet material enters MCP."""
 import json
+import math
 import os
 import re
 import tempfile
+import time
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from eth_account import Account
@@ -206,9 +209,26 @@ async def prepare(http, tags, *, resource=FEED):
     return encode_payment_signature_header(await client.create_payment_payload(offer))
 
 
-async def buy_or_resume(http, path, handoff_url=None, *, resource=FEED):
+def retry_delay(response):
+    value = response.headers.get("Retry-After", "15")
+    try:
+        seconds = int(value) if value.isdigit() else parsedate_to_datetime(value).timestamp() - time.time()
+        return max(1, math.ceil(seconds))
+    except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+        return 15
+
+
+async def buy_or_resume(http, path, handoff_url=None, *, resource=FEED, receipt_only=False):
     snapshot = resource == SNAPSHOT
     saved = load_state(path, resource=resource)
+    if receipt_only and (not snapshot or not saved.get("token")):
+        return {"status": "no_pending_receipt"}
+    if snapshot and saved.get("confirmed") and saved.get("expires_at", 0) > time.time():
+        return {"status": "confirmed", "signals": saved["confirmed"],
+                "expires_in": max(0, int(saved["expires_at"] - time.time()))}
+    if snapshot and saved.get("token") and saved.get("poll_after", 0) > time.time():
+        return {"status": "pending", "next_tool": "buy_or_resume_btc_eth_snapshot",
+                "retry_after_seconds": max(1, math.ceil(saved["poll_after"] - time.time()))}
     if not saved:
         if not snapshot and os.environ.get("NEURALIQUID_ACCESS_TOKEN"):
             return {"status": "existing_pass_configured", "next_tool": "read_agent_events"}
@@ -223,16 +243,24 @@ async def buy_or_resume(http, path, handoff_url=None, *, resource=FEED):
         saved = load_state(path, resource=resource)
     if "token" in saved:
         status = saved.get("status_path", "")
-        if not STATUS_PATH.fullmatch(status):
+        if not STATUS_PATH.fullmatch(status) or not re.fullmatch(r"[a-f0-9]{64}", saved["token"]):
             raise ValueError("Invalid local payment status path.")
         response = await http.get(status, headers={"Authorization": "Bearer " + saved["token"]})
     else:
         response = await http.get(resource, params=saved.get("tags", {}), headers={"PAYMENT-SIGNATURE": saved["authorization"]})
+    if snapshot and response.status_code in (408, 429, 500, 502, 503, 504):
+        return {"status": "unavailable", "http_status": response.status_code,
+                "authorization_retained": True, "retry_after_seconds": retry_delay(response)}
     data = response.json()
     token = data.get("access_token")
     status = data.get("status_url", "")
+    receipt = None
     if token and re.fullmatch(r"[0-9a-f]{64}", token) and STATUS_PATH.fullmatch(status):
-        save_state(path, {"token": token, "status_path": status, "resource": resource})
+        receipt = {"token": token, "status_path": status, "resource": resource}
+    elif snapshot and "token" in saved:
+        receipt = {k: saved[k] for k in ("token", "status_path", "resource") if k in saved}
+    if receipt and not snapshot:
+        save_state(path, receipt)
     result = data.get("status")
     if snapshot:
         if result == "confirmed" and response.status_code == 200:
@@ -241,14 +269,25 @@ async def buy_or_resume(http, path, handoff_url=None, *, resource=FEED):
             if not rows or any(row.get("token") not in ("BTC", "ETH") or
                                row.get("direction") not in ("long", "short") for row in rows):
                 raise ValueError("Unexpected snapshot data.")
-            return {"status": "confirmed", "expires_in": data.get("expires_in"),
-                    "signals": [{k: row[k] for k in ("token", "direction", "time")} for row in rows]}
-        if result == "pending":
-            return {"status": "pending", "next_tool": "buy_or_resume_btc_eth_snapshot"}
+            signals = [{k: row[k] for k in ("token", "direction", "time")} for row in rows]
+            ttl = data.get("expires_in")
+            if receipt:
+                if type(ttl) is int and 0 < ttl <= 86400:
+                    receipt.update(confirmed=signals, expires_at=time.time() + ttl)
+                save_state(path, receipt)
+            return {"status": "confirmed", "expires_in": ttl, "signals": signals}
+        if result == "pending" and response.status_code == 202:
+            delay = retry_delay(response)
+            if receipt:
+                receipt["poll_after"] = time.time() + delay
+                save_state(path, receipt)
+            return {"status": "pending", "next_tool": "buy_or_resume_btc_eth_snapshot",
+                    "retry_after_seconds": delay}
         if response.status_code == 422 and response.headers.get("X-FutureCast-Payment-State") == "rejected":
             return {"status": "rejected", "authorization_retained": True}
         return {"status": "expired" if response.status_code == 410 else "unavailable",
-                "http_status": response.status_code, "authorization_retained": True}
+                "http_status": response.status_code, "authorization_retained": True,
+                "retry_after_seconds": retry_delay(response)}
     if result in {"pending", "confirmed", "source_unavailable"}:
         return {"status": result, "expires_in": data.get("expires_in"),
                 "next_tool": "read_agent_events" if result == "confirmed" else "buy_or_resume_pass"}
