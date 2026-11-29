@@ -53,9 +53,18 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         return httpx.Response(402, headers={"PAYMENT-REQUIRED": encode_payment_required_header(offer)})
 
     async def test_lost_reply_pending_and_recovery_use_same_purchase(self):
-        async with httpx.AsyncClient(base_url=pay.ORIGIN, transport=httpx.MockTransport(self.merchant)) as http:
+        link = pay.ORIGIN + "/quickstart?utm_source=moonpay&ref=partner#btc-eth-snapshot"
+        async def tagged_merchant(request):
+            if request.url.path == pay.SNAPSHOT:
+                self.assertEqual(dict(request.url.params), {"utm_source": "moonpay", "ref": "partner"})
+            response = await self.merchant(request)
+            if response.status_code == 402:
+                response.headers.update({"X-FutureCast-Referral": "partner", "X-FutureCast-Source": "moonpay"})
+            return response
+
+        async with httpx.AsyncClient(base_url=pay.ORIGIN, transport=httpx.MockTransport(tagged_merchant)) as http:
             with self.assertRaises(httpx.ReadTimeout):
-                await pay.buy_or_resume(http, self.path, resource=pay.SNAPSHOT)
+                await pay.buy_or_resume(http, self.path, link, resource=pay.SNAPSHOT)
             result = await pay.buy_or_resume(http, self.path, resource=pay.SNAPSHOT)
             self.assertEqual(result["next_tool"], "buy_or_resume_btc_eth_snapshot")
             self.assertEqual((await pay.buy_or_resume(http, self.path, resource=pay.SNAPSHOT))["status"], "pending")

@@ -97,6 +97,12 @@
               "name": "pilot_offer_url",
               "value": "https://futurecast.ml85.xyz/quickstart?utm_source=fc07-workflows#wallet",
               "type": "string"
+            },
+            {
+              "id": "24e5fb4c-a419-52f6-bd72-2433bf4fd69f",
+              "name": "day_pass_x402_offer_url",
+              "value": "https://futurecast.ml85.xyz/api/v1/x402/signals/patterns?utm_source=fc07-workflows",
+              "type": "string"
             }
           ]
         },

@@ -12,9 +12,12 @@ def public_tags(link=None, *, resource=FEED):
     if not link:
         return {"utm_source": "mcp"}
     url = urlsplit(link)
+    fragments = {"", "wallet", "preview", "agent-preview"}
+    if resource == SNAPSHOT and url.path == "/quickstart":
+        fragments.add("btc-eth-snapshot")
     if (len(link) > 400 or url.scheme != "https" or url.netloc != "futurecast.ml85.xyz"
             or url.path not in ("/", "/preview", "/quickstart", FEED, resource)
-            or url.fragment not in ("", "wallet", "preview", "agent-preview")):
+            or url.fragment not in fragments):
         raise ValueError("Use a supported FutureCast offer or preview link.")
     tags = {}
     for key, value in parse_qsl(url.query, keep_blank_values=True, strict_parsing=True):

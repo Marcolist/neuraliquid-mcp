@@ -3,7 +3,7 @@
 Connect an MCP-compatible watchlist or alert agent to a directional crypto feed. Inspect the live offer and check when the source last updated before deciding whether to buy. FutureCast operates this commercial API and publishes this adapter.
 
 ## Connect
-Download the [versioned MCP bundle](https://github.com/Marcolist/neuraliquid-mcp/releases/download/v1.4.1/neuraliquid.mcpb) for hosts supporting the MCPB uv runtime. Its dependencies install on first use.
+Download the [versioned MCP bundle](https://github.com/Marcolist/neuraliquid-mcp/releases/download/v1.4.2/neuraliquid.mcpb) for hosts supporting the MCPB uv runtime. Its dependencies install on first use.
 
 For a client supporting local stdio MCP servers and `uvx`, use this configuration. Git and Python 3.11 or later are required. The first launch installs the adapter and the Python MCP SDK.
 
@@ -12,7 +12,7 @@ For a client supporting local stdio MCP servers and `uvx`, use this configuratio
   "mcpServers": {
     "neuraliquid": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/Marcolist/neuraliquid-mcp.git@v1.4.1", "neuraliquid-mcp"]
+      "args": ["--from", "git+https://github.com/Marcolist/neuraliquid-mcp.git@v1.4.2", "neuraliquid-mcp"]
     }
   }
 }
@@ -20,12 +20,18 @@ For a client supporting local stdio MCP servers and `uvx`, use this configuratio
 
 Ask your agent to run `feed_status` and `inspect_offer`. Neither tool requires a wallet. HTTP 402 on the unsigned offer is expected. Both tools perform unsigned GET requests to the FutureCast API.
 
+### Preview alongside an OpenBB watchlist
+
+In an external MCP client that supports both HTTP and local stdio, add NeuraLiquid using the configuration above. Open your existing OpenBB Workspace, connect its Workspace MCP Companion and add its HTTP connection to the same client. Keep the Workspace tab open and store the OpenBB token in your client's secret settings. [OpenBB connection instructions](https://docs.openbb.co/agents/workspace-mcp-quickstart)
+
+For a read-only comparison, call OpenBB’s `get_workspace_snapshot` to identify your watchlist, then call NeuraLiquid’s `inspect_event_example`. Display the expired example’s symbol alongside the watchlist if it appears in both. To review the price, call `inspect_offer` with `handoff_url="https://futurecast.ml85.xyz/quickstart?utm_source=fc04-mcp"`. These NeuraLiquid tools only read public data. A separately approved day pass provides the live observations. [Day-pass terms](https://futurecast.ml85.xyz/quickstart?utm_source=fc04-mcp)
+
 ## Preview a watchlist before you buy
 
-In n8n Cloud or self-hosted n8n, choose **Import from File** and then **Execute workflow**. One free GET retrieves the expired examples. Each output shows the token, direction, UTC detection time and two optional next steps. [Download the historical watchlist workflow](https://raw.githubusercontent.com/Marcolist/neuraliquid-mcp/main/examples/n8n-historical-preview.json)
+In n8n Cloud or self-hosted n8n, choose **Import from File** and then **Execute workflow**. One free GET retrieves the expired examples. Each output shows the token, direction, UTC detection time and links for an optional snapshot or day pass. [Download the historical watchlist workflow](https://raw.githubusercontent.com/Marcolist/neuraliquid-mcp/main/examples/n8n-historical-preview.json)
 
 - Open `snapshot_offer_url` with an unsigned GET to inspect the 0.05 USDC BTC/ETH snapshot. An active window returns an x402 quote. A quiet window returns HTTP 409. A separately approved payment buys one frozen observation set. [Snapshot details](https://futurecast.ml85.xyz/quickstart?utm_source=fc07-workflows#btc-eth-snapshot)
-- Open `pilot_offer_url` to review the 5 USDC pass for 24 hours of live observations. The n8n workflow needs no credentials and only displays these links. [Day-pass details](https://futurecast.ml85.xyz/quickstart?utm_source=fc07-workflows#wallet)
+- Fetch `day_pass_x402_offer_url` with an unsigned GET to read the day-pass quote as JSON. Expect HTTP 402 and 5,000,000 USDC base units. Open `pilot_offer_url` for the browser checkout. The n8n workflow needs no credentials and only displays these links. [Day-pass details](https://futurecast.ml85.xyz/quickstart?utm_source=fc07-workflows#wallet)
 
 Try this prompt in a connected MCP client:
 
