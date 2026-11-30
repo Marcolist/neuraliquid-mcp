@@ -3,7 +3,7 @@
 Connect an MCP-compatible watchlist or alert agent to a directional crypto feed. Inspect the live offer and check when the source last updated before deciding whether to buy. FutureCast operates this commercial API and publishes this adapter.
 
 ## Connect
-Download the [versioned MCP bundle](https://github.com/Marcolist/neuraliquid-mcp/releases/download/v1.4.2/neuraliquid.mcpb) for hosts supporting the MCPB uv runtime. Its dependencies install on first use.
+Download the [versioned MCP bundle](https://github.com/Marcolist/neuraliquid-mcp/releases/download/v1.4.3/neuraliquid.mcpb) for hosts supporting the MCPB uv runtime. Its dependencies install on first use.
 
 For a client supporting local stdio MCP servers and `uvx`, use this configuration. Git and Python 3.11 or later are required. The first launch installs the adapter and the Python MCP SDK.
 
@@ -12,7 +12,7 @@ For a client supporting local stdio MCP servers and `uvx`, use this configuratio
   "mcpServers": {
     "neuraliquid": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/Marcolist/neuraliquid-mcp.git@v1.4.2", "neuraliquid-mcp"]
+      "args": ["--from", "git+https://github.com/Marcolist/neuraliquid-mcp.git@v1.4.3", "neuraliquid-mcp"]
     }
   }
 }
@@ -38,6 +38,8 @@ Try this prompt in a connected MCP client:
 > Call `feed_status`, `inspect_event_example` and `inspect_offer`. Show the latest source timestamp, what my watchlist would display for the expired conflict example, and the quoted day-pass price. Use read-only tools.
 
 Check the [current source timestamp, monitored tokens and number of observations in the snapshot](https://futurecast.ml85.xyz/api/v1/signals/availability). Review two expired observations with reference prices, 15- and 60-minute outcomes, and the rules used to select them. Both were chosen retrospectively for favorable moves. [Historical cases and methodology](https://futurecast.ml85.xyz/performance?utm_source=mcp).
+
+To compare your news alerts with an expired observation, match the token and keep both UTC timestamps. On 26 November 2026 the paper feed recorded XRP short at 05:46:05 UTC. ChainGPT published an XRP story at 06:22:05 UTC. An alert bot could show both entries on the same timeline, about 36 minutes apart. This historical pairing illustrates how to join the feeds by token and time. [NeuraLiquid source rows](https://futurecast.ml85.xyz/api/v1/signals/case-studies?utm_source=fc01-watchlists) · [ChainGPT story](https://app.chaingpt.org/news/52414/sec-funds-split-on-ripples-value-90-vs-300-70-gap-after-buyback) · [Inspect the day-pass offer](https://futurecast.ml85.xyz/api/v1/x402/signals/patterns?utm_source=fc01-watchlists)
 
 Run the [alert adapter](https://futurecast.ml85.xyz/agent/watchlist-preview.mjs) locally with Node.js 18 or later. Its default preview uses public historical data. Existing feed users can pipe new observations into it and opt in to posting to their own Telegram or Discord channel. [Alert setup](https://futurecast.ml85.xyz/quickstart?utm_source=mcp).
 
@@ -68,7 +70,7 @@ For one budgeted purchase, provision a dedicated Base EOA and the following envi
 - `NEURALIQUID_BUYER_KEY_FILE`: local dedicated buyer key file, mode 0600
 - `NEURALIQUID_PASS_FILE`: persistent absolute path per agent in an existing 0700 directory, initially absent
 
-Never put wallet keys, signatures or bearer tokens in tool calls or prompts. Call `buy_or_resume_pass` once. For pending or interrupted purchases retry with the **same file**. Authorization is saved before submission. An expiry requires deliberate provisioning of a new purchase file; retain old state for recovery. No automatic renewals. Call `read_agent_events` and save its `next_cursor`. Poll at most once per 30 seconds; reuse the pass after restarting. HTTP 409 requires a new snapshot. The feed exposes recognition time, expiry and directional conflict by asset, closing candle and timeframe. Repeated reads do not charge again.
+Never put wallet keys, signatures or bearer tokens in tool calls or prompts. Call `buy_or_resume_pass` once. If the pass is pending, wait the returned `retry_after_seconds` before calling the tool with the **same file**. If the server restarts, it reads the saved receipt and honors the remaining wait. Authorization is saved before submission. An expiry requires deliberate provisioning of a new purchase file; retain old state for recovery. No automatic renewals. Call `read_agent_events` and save its `next_cursor`. Poll at most once per 30 seconds; reuse the pass after restarting. HTTP 409 requires a new snapshot. The feed exposes recognition time, expiry and directional conflict by asset, closing candle and timeframe. Repeated reads do not charge again.
 
 ## Referrals
 
@@ -76,7 +78,7 @@ Open registration runs from 26 November 2026 at 22:00 UTC until 26 December 2026
 
 ## Watchlist agent skill
 
-The [NeuraLiquid watchlist skill](skills/neuraliquid-watchlist/SKILL.md) explains how to inspect the offer for free and deduplicate alerts from an existing pass. Agents that support Agent Skills can use `npx skills add Marcolist/neuraliquid-mcp --skill neuraliquid-watchlist`. Operators can also open the [FutureCast quickstart](https://futurecast.ml85.xyz/quickstart?utm_source=watchlist-skill) directly.
+The [NeuraLiquid watchlist skill](skills/neuraliquid-watchlist/SKILL.md) explains how to inspect the offer for free and deduplicate alerts from an existing pass. To read the skill directly from GitHub, run `npx skills use Marcolist/neuraliquid-mcp@neuraliquid-watchlist`. To install it in a host that supports Agent Skills, use `npx skills add Marcolist/neuraliquid-mcp --skill neuraliquid-watchlist`. Operators can also open the [FutureCast quickstart](https://futurecast.ml85.xyz/quickstart?utm_source=watchlist-skill) directly.
 
 ### Use a partner card or wait for availability
 

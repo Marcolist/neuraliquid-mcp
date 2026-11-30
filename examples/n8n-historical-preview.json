@@ -117,6 +117,54 @@
         720,
         0
       ]
+    },
+    {
+      "parameters": {
+        "content": "### How it works\nUse an expired observation to see what your watchlist would display before connecting a wallet. Start the workflow manually. It reads the public NeuraLiquid case studies and produces one item per example with the token, direction and UTC observation time. The publisher selected these historical examples for favorable moves. Each item also includes optional links to inspect a one-off BTC/ETH snapshot or a 24-hour live pass.\n\n### Setup\nImport this file into n8n and select **Execute workflow**. Open **Historical watchlist preview** to inspect the output. The preview needs internet access to FutureCast. You can run it without an account or credentials for the feed. An empty case list produces zero items. Repeated runs can return the same examples, so keep the last node disconnected from live alert channels while testing.",
+        "width": 465,
+        "height": 530,
+        "color": 1
+      },
+      "id": "d4e380d4-673b-55ea-89e7-b9559deb5325",
+      "name": "Watchlist preview guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -540,
+        -150
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Read the historical sample\nOne unsigned request retrieves the public case list when you run the preview.",
+        "width": 460,
+        "height": 300,
+        "color": 7
+      },
+      "id": "eb7bf73c-dc07-5e35-a4b1-f86309d216a6",
+      "name": "Read public cases",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -54,
+        -130
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Inspect the output\nEach item contains one expired observation. Open an offer link separately to review current availability and pricing.",
+        "width": 460,
+        "height": 300,
+        "color": 7
+      },
+      "id": "45029fa5-02d7-5915-b42d-a01e3a922402",
+      "name": "Inspect watchlist output",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        430,
+        -130
+      ]
     }
   ],
   "connections": {

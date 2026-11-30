@@ -218,6 +218,14 @@ def retry_delay(response):
         return 15
 
 
+def pending_result(resource, delay, expires_in=None):
+    if resource == SNAPSHOT:
+        return {"status": "pending", "next_tool": "buy_or_resume_btc_eth_snapshot",
+                "retry_after_seconds": delay}
+    return {"status": "pending", "next_tool": "buy_or_resume_pass",
+            "retry_after_seconds": delay, "expires_in": expires_in}
+
+
 async def buy_or_resume(http, path, handoff_url=None, *, resource=FEED, receipt_only=False):
     snapshot = resource == SNAPSHOT
     saved = load_state(path, resource=resource)
@@ -226,9 +234,9 @@ async def buy_or_resume(http, path, handoff_url=None, *, resource=FEED, receipt_
     if snapshot and saved.get("confirmed") and saved.get("expires_at", 0) > time.time():
         return {"status": "confirmed", "signals": saved["confirmed"],
                 "expires_in": max(0, int(saved["expires_at"] - time.time()))}
-    if snapshot and saved.get("token") and saved.get("poll_after", 0) > time.time():
-        return {"status": "pending", "next_tool": "buy_or_resume_btc_eth_snapshot",
-                "retry_after_seconds": max(1, math.ceil(saved["poll_after"] - time.time()))}
+    if saved.get("token") and saved.get("poll_after", 0) > time.time():
+        delay = max(1, math.ceil(saved["poll_after"] - time.time()))
+        return pending_result(resource, delay, saved.get("expires_in"))
     if not saved:
         if not snapshot and os.environ.get("NEURALIQUID_ACCESS_TOKEN"):
             return {"status": "existing_pass_configured", "next_tool": "read_agent_events"}
@@ -257,11 +265,19 @@ async def buy_or_resume(http, path, handoff_url=None, *, resource=FEED, receipt_
     receipt = None
     if token and re.fullmatch(r"[0-9a-f]{64}", token) and STATUS_PATH.fullmatch(status):
         receipt = {"token": token, "status_path": status, "resource": resource}
-    elif snapshot and "token" in saved:
+    elif "token" in saved and (snapshot or response.status_code == 202):
         receipt = {k: saved[k] for k in ("token", "status_path", "resource") if k in saved}
+    result = data.get("status")
+    if result == "pending" and response.status_code == 202:
+        delay = retry_delay(response)
+        if receipt:
+            receipt["poll_after"] = time.time() + delay
+            if not snapshot and data.get("expires_in") is not None:
+                receipt["expires_in"] = data["expires_in"]
+            save_state(path, receipt)
+        return pending_result(resource, delay, data.get("expires_in"))
     if receipt and not snapshot:
         save_state(path, receipt)
-    result = data.get("status")
     if snapshot:
         if result == "confirmed" and response.status_code == 200:
             captured = data["data"]
@@ -276,13 +292,6 @@ async def buy_or_resume(http, path, handoff_url=None, *, resource=FEED, receipt_
                     receipt.update(confirmed=signals, expires_at=time.time() + ttl)
                 save_state(path, receipt)
             return {"status": "confirmed", "expires_in": ttl, "signals": signals}
-        if result == "pending" and response.status_code == 202:
-            delay = retry_delay(response)
-            if receipt:
-                receipt["poll_after"] = time.time() + delay
-                save_state(path, receipt)
-            return {"status": "pending", "next_tool": "buy_or_resume_btc_eth_snapshot",
-                    "retry_after_seconds": delay}
         if response.status_code == 422 and response.headers.get("X-FutureCast-Payment-State") == "rejected":
             return {"status": "rejected", "authorization_retained": True}
         return {"status": "expired" if response.status_code == 410 else "unavailable",

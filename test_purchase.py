@@ -73,6 +73,32 @@ class AgentShopping(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.path.exists())
         self.assertFalse(self.signed)
 
+    async def test_pending_pass_respects_retry_after_across_clients(self):
+        path = "/api/v1/x402/payments/receipt"
+        pay.save_state(self.path, {"authorization": "test-only", "resource": pay.FEED}, first=True)
+        calls = []
+
+        def merchant(request):
+            calls.append(request.url.path)
+            if len(calls) == 1:
+                self.assertEqual(request.headers["PAYMENT-SIGNATURE"], "test-only")
+                return httpx.Response(202, headers={"Retry-After": "30"},
+                                      json={"status": "pending", "access_token": "a"*64, "status_url": path})
+            self.assertEqual(request.headers["Authorization"], "Bearer " + "a"*64)
+            if len(calls) == 2:
+                return httpx.Response(202, headers={"Retry-After": "15"}, json={"status": "pending"})
+            return httpx.Response(200, json={"status": "confirmed", "expires_in": 86400})
+
+        for now, status, delay in [(100, "pending", 30), (110, "pending", 20),
+                                   (130, "pending", 15), (144, "pending", 1),
+                                   (145, "confirmed", None)]:
+            with patch.object(pay.time, "time", return_value=now):
+                async with httpx.AsyncClient(base_url=pay.ORIGIN, transport=httpx.MockTransport(merchant)) as client:
+                    result = await pay.buy_or_resume(client, self.path)
+            self.assertEqual(result["status"], status)
+            self.assertEqual(result.get("retry_after_seconds"), delay)
+        self.assertEqual(calls, [pay.FEED, path, path])
+
     async def test_partner_link_survives_lost_response_and_changed_retry_link(self):
         requests = []
         code, source = 'partner1', 'card-one'
