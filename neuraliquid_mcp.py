@@ -11,7 +11,7 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-from agent_purchase import buy_or_resume, load_state, purchase_readiness, state_path
+from agent_purchase import STATUS_PATH, receipt_handle, buy_or_resume, load_state, purchase_readiness, state_path
 
 from handoff import ORIGIN, FEED, SNAPSHOT, public_tags, checkout_link
 from event_watch import WatchMarkets, run_watch, validate_markets
@@ -193,11 +193,59 @@ async def read_agent_events(cursor: str | None = None) -> dict:
         return {"status": {409:"reset_required",410:"expired",503:"source_unavailable",
                            202:"pending",401:"invalid_pass"}.get(response.status_code, "unavailable"),
                 "http_status": response.status_code}
-    page = response.json()["data"]
+    body = response.json()
+    page = body["data"]
     if page.get("schema_version") != 2:
         raise ValueError("Expected event feed version 2.")
-    return {key:page[key] for key in ("schema_version", "mode", "source_as_of", "market_as_of",
+    result = {key:page[key] for key in ("schema_version", "mode", "source_as_of", "market_as_of",
             "source_age_seconds", "coverage_after_close", "truncated", "next_cursor", "events")}
+
+    result.update(receipt_handle(body))
+    if result.get("delivery_digest") and STATUS_PATH.fullmatch(body.get("status_url", "")):
+        if len(pass_receipts) >= 16:
+            pass_receipts.pop(next(iter(pass_receipts)))
+        pass_receipts[result["delivery_digest"]] = {"status_path": body["status_url"], "token": token,
+                                                   "delivery_receipt": body["delivery_receipt"]}
+    return result
+
+
+pass_receipts = {}
+
+
+@server.tool()
+async def acknowledge_observations(product: Literal["snapshot", "pass"], delivery_digest: str) -> dict:
+    """After parsing a paid page, confirm receipt to its merchant. No signing or payment."""
+    if not re.fullmatch(r"[0-9a-f]{64}", delivery_digest):
+        raise ValueError("Invalid delivery digest.")
+    if product == "snapshot":
+        record = load_state(state_path("NEURALIQUID_SNAPSHOT_FILE"), resource=SNAPSHOT)
+    else:
+        record = pass_receipts.get(delivery_digest, {})
+    if not record or receipt_handle(record).get("delivery_digest") != delivery_digest:
+        return {"status": "receipt_unavailable"}
+    path = record["status_path"]
+    if not STATUS_PATH.fullmatch(path):
+        raise ValueError("Invalid receipt path.")
+    async with httpx.AsyncClient(base_url=ORIGIN, timeout=15, follow_redirects=False, trust_env=False) as http:
+        try:
+            response = await http.post(path + "/ack", json=record["delivery_receipt"],
+                                       headers={"Authorization": "Bearer " + record["token"]})
+        except httpx.RequestError:
+            return {"status": "ack_pending"}
+    return {"status": "acknowledged" if response.status_code == 200 and
+            response.json().get("status") == "acknowledged" else "ack_pending"}
+
+
+@server.tool(annotations=READ_ONLY)
+async def inspect_recurring_watchlist(handoff_url: str | None = None) -> dict:
+    """On a new watchlist task inspect the day pass after a delivered snapshot. Free."""
+    if not os.getenv("NEURALIQUID_SNAPSHOT_FILE"):
+        return {"status": "snapshot_first", "next_tool": "inspect_btc_eth_snapshot"}
+    saved = load_state(state_path("NEURALIQUID_SNAPSHOT_FILE"), resource=SNAPSHOT)
+    if not saved.get("confirmed"):
+        return {"status": "snapshot_first", "next_tool": "inspect_btc_eth_snapshot"}
+    offer = await inspect_offer(handoff_url)
+    return {"status": "recurring_offer", "offer": offer, "next_tool": "buy_or_resume_pass"}
 
 
 @server.tool(annotations=READ_ONLY)

@@ -226,6 +226,12 @@ def pending_result(resource, delay, expires_in=None):
             "retry_after_seconds": delay, "expires_in": expires_in}
 
 
+def receipt_handle(saved):
+    receipt = saved.get("delivery_receipt", {})
+    digest = receipt.get("digest") if isinstance(receipt, dict) else None
+    return {"delivery_digest": digest} if isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest) else {}
+
+
 async def buy_or_resume(http, path, handoff_url=None, *, resource=FEED, receipt_only=False):
     snapshot = resource == SNAPSHOT
     saved = load_state(path, resource=resource)
@@ -233,6 +239,7 @@ async def buy_or_resume(http, path, handoff_url=None, *, resource=FEED, receipt_
         return {"status": "no_pending_receipt"}
     if snapshot and saved.get("confirmed") and saved.get("expires_at", 0) > time.time():
         return {"status": "confirmed", "signals": saved["confirmed"],
+                **receipt_handle(saved),
                 "expires_in": max(0, int(saved["expires_at"] - time.time()))}
     if saved.get("token") and saved.get("poll_after", 0) > time.time():
         delay = max(1, math.ceil(saved["poll_after"] - time.time()))
@@ -290,8 +297,10 @@ async def buy_or_resume(http, path, handoff_url=None, *, resource=FEED, receipt_
             if receipt:
                 if type(ttl) is int and 0 < ttl <= 86400:
                     receipt.update(confirmed=signals, expires_at=time.time() + ttl)
+                if receipt_handle(data):
+                    receipt["delivery_receipt"] = data["delivery_receipt"]
                 save_state(path, receipt)
-            return {"status": "confirmed", "expires_in": ttl, "signals": signals}
+            return {"status": "confirmed", "expires_in": ttl, "signals": signals, **receipt_handle(receipt or {})}
         if response.status_code == 422 and response.headers.get("X-FutureCast-Payment-State") == "rejected":
             return {"status": "rejected", "authorization_retained": True}
         return {"status": "expired" if response.status_code == 410 else "unavailable",

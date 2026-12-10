@@ -17,6 +17,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/mcp-test"
           "$RUNNER_TEMP/mcp-test/bin/pip" install .
           "$RUNNER_TEMP/mcp-test/bin/python" -m unittest -q
+          python3 -m venv "$RUNNER_TEMP/ai-host"
+          "$RUNNER_TEMP/ai-host/bin/pip" install 'pydantic-ai-slim[mcp]==2.80.0'
+          NEURALIQUID_MCP_BIN="$RUNNER_TEMP/mcp-test/bin/neuraliquid-mcp" "$RUNNER_TEMP/ai-host/bin/python" examples/pydantic_ai/test_integration.py
           python3 package_release.py "$GITHUB_REF_NAME"
       - name: Publish one bundle per version
         env:

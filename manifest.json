@@ -3,7 +3,7 @@
   "name": "neuraliquid-mcp",
   "display_name": "NeuraLiquid Signals by FutureCast",
   "description": "Inspect or purchase one BTC/ETH snapshot or a day pass with a local wallet and budget.",
-  "version": "1.4.3",
+  "version": "1.5.0",
   "author": {
     "name": "FutureCast"
   },

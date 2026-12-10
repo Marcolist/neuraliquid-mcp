@@ -40,6 +40,10 @@ def fixture_server():
                 extra={"name": "USD Coin", "version": "2", "assetTransferMethod": "eip3009"})
             offer = PaymentRequired(resource=ResourceInfo(url=pay.ORIGIN + pay.SNAPSHOT), accepts=[terms])
             response = httpx.Response(402, headers={"PAYMENT-REQUIRED": encode_payment_required_header(offer)})
+        elif request.url.path == STATUS + "/ack":
+            assert request.headers["Authorization"] == "Bearer " + TOKEN
+            assert json.loads(request.content)["digest"] == "d" * 64
+            kind, response = "ack", httpx.Response(200, json={"status": "acknowledged"})
         else:
             receipt = {"status_url": STATUS, "access_token": TOKEN}
             if request.url.path == pay.SNAPSHOT:
@@ -57,7 +61,8 @@ def fixture_server():
                                           json={**receipt, "status": "pending"})
             else:
                 response = httpx.Response(200, json={**receipt, "status": "confirmed",
-                                                     "expires_in": 86399, "data": {"signals": [ROW]}})
+                                                     "expires_in": 86399, "data": {"signals": [ROW]},
+                            "delivery_receipt": {"digest": "d" * 64, "rows": 1, "newest": 946684800, "proof": "c" * 64}})
         with (root / "audit").open("a") as f:
             f.write(json.dumps([kind, response.status_code, os.getpid(), time.monotonic()]) + "\n")
         return response
